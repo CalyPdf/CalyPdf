@@ -19,7 +19,7 @@ The `IPrintService` interface and its settings types live in `Caly.Core` (`Servi
 
 - **Discovery:** `EnumPrinters` (level 4, local printers and connections).
 - **Capabilities:** `DeviceCapabilities` for landscape and colour support.
-- **Printing:** a printer device context (`CreateDC`), then `StartDoc`, and for each sheet `StartPage`, `StretchDIBits`, `EndPage`.
+- **Printing:** a printer device context (`CreateDC`), then `StartDoc`, and for each sheet `StartPage`, `StretchDIBits`, `EndPage`. Each page is rendered at the printer's resolution (`LOGPIXELSX`/`LOGPIXELSY`), at the size it is drawn on the sheet, so one bitmap pixel lands on one printer dot, up to 600 dpi; on finer printers it is rendered at 600 dpi and stretched. A page that overflows the paper (actual size or custom scale) is rendered no larger than fit-to-page and stretched.
 - **Settings:** orientation and monochrome are written into the driver's `DEVMODE`. With automatic orientation the `DEVMODE` is updated per sheet (`ResetDC`).
 - **Pages per sheet:** GDI has no N-up setting, so Caly tiles the pages onto the sheet itself.
 - **Greyscale:** if the driver does not keep the monochrome setting, Caly converts the bitmap to greyscale before drawing it.
@@ -28,7 +28,7 @@ The `IPrintService` interface and its settings types live in `Caly.Core` (`Servi
 
 - **Discovery:** `CUPS-Get-Printers` on `ipp://localhost:631/`, falling back to `lpstat -a`.
 - **Capabilities:** `Get-Printer-Attributes`. If the request fails, conservative defaults are used.
-- **Printing:** one `Create-Job`, then one `Send-Document` per page. Each page is a JPEG rendered at 200 DPI.
+- **Printing:** one `Create-Job`, then one `Send-Document` per page. Each page is a JPEG rendered at the printer's resolution (`printer-resolution-default`, or 200 DPI if the printer reports none), at most 600 DPI. The page is rendered at its printed size, bounded by the default media (`media-col-default`, A4 if missing). The JPEG's JFIF density tells CUPS the page's physical size, which actual size, shrink to fit and custom scale depend on; without it CUPS assumes 200 ppi.
 - **Settings:** orientation, colour mode, pages per sheet and scaling are sent as IPP job attributes (`orientation-requested`, `print-color-mode`, `number-up`, `print-scaling`) and applied by CUPS. With automatic orientation Caly rotates landscape pages itself.
 - **Greyscale:** if the printer advertises no monochrome mode, Caly converts the bitmap to greyscale before sending it.
 - **Cleanup:** if printing fails or is cancelled part-way, the job is closed with a final empty document so it does not stay open in the queue.

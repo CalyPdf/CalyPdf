@@ -139,6 +139,50 @@ public class PrintLayoutFitTests
     }
 
     [Fact]
+    public void ComputeRenderScale_FitToPage_OnePixelPerPrinterDot()
+    {
+        // A4 at 600 dpi on the Brother's printable area (4757×6812): the bitmap fills the cell's width.
+        var cell = new PixelRect(0, 0, 4757, 6812);
+        float scale = PrintLayout.ComputeRenderScale(cell, 595, 842, rotation: 0, dpiX: 600, dpiY: 600,
+            PrintFitMode.FitToPage, customScalePercent: 100);
+        Assert.InRange((int)(595 * scale), 4756, 4757);
+
+        // A landscape page rotated 90° renders portrait, at the same size.
+        float rotated = PrintLayout.ComputeRenderScale(cell, 842, 595, rotation: 90, dpiX: 600, dpiY: 600,
+            PrintFitMode.FitToPage, customScalePercent: 100);
+        Assert.Equal(scale, rotated, 3);
+    }
+
+    [Fact]
+    public void ComputeRenderScale_ActualSize_IsPrinterDpi()
+    {
+        var cell = new PixelRect(0, 0, 1000, 1000);
+        float scale = PrintLayout.ComputeRenderScale(cell, 72, 144, rotation: 0, dpiX: 100, dpiY: 100,
+            PrintFitMode.ActualSize, customScalePercent: 100);
+        Assert.Equal(100f / 72f, scale, 3);
+    }
+
+    [Fact]
+    public void ComputeRenderScale_OverflowingPage_CappedAtFitToCell()
+    {
+        // 400 % of a 10×10 inch page would be 4000 px wide; the cell is 500 px.
+        var cell = new PixelRect(0, 0, 500, 500);
+        float scale = PrintLayout.ComputeRenderScale(cell, 720, 720, rotation: 0, dpiX: 100, dpiY: 100,
+            PrintFitMode.CustomScale, customScalePercent: 400);
+        Assert.Equal(500f / 720f, scale, 3);
+    }
+
+    [Fact]
+    public void ComputeRenderScale_PrinterAbove600Dpi_RendersAt600Dpi()
+    {
+        // A 1×2 inch page at actual size on a 1200 dpi printer: 600 pixels per inch, not 1200.
+        var cell = new PixelRect(0, 0, 3000, 3000);
+        float scale = PrintLayout.ComputeRenderScale(cell, 72, 144, rotation: 0, dpiX: 1200, dpiY: 1200,
+            PrintFitMode.ActualSize, customScalePercent: 100);
+        Assert.Equal(600f / 72f, scale, 3);
+    }
+
+    [Fact]
     public void ComputeDestRect_CustomScale50_HalfActual()
     {
         // 1 inch source, 50% scale, 100 dpi → 50 pixels.

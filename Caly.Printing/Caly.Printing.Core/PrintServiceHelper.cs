@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -101,13 +102,33 @@ public static class PrintServiceHelper
 
     /// <summary>
     /// Encodes <paramref name="bitmap"/> as a JPEG (quality 100) into a new <see cref="MemoryStream"/>
-    /// positioned at offset 0.
+    /// positioned at offset 0, with its JFIF density set to <paramref name="ppi"/>.
     /// </summary>
-    public static MemoryStream EncodeJpeg(SKBitmap bitmap)
+    /// <remarks>
+    /// CUPS prints an unscaled image at pixels ÷ density, and assumes 200 ppi when the JPEG has none
+    /// (libcupsfilters <c>image.c</c>), so the density is what keeps actual size at actual size.
+    /// </remarks>
+    public static MemoryStream EncodeJpeg(SKBitmap bitmap, int ppi)
     {
         var stream = new MemoryStream();
-        using var data = bitmap.Encode(SKEncodedImageFormat.Jpeg, quality: 100);
-        data.SaveTo(stream);
+        using (var data = bitmap.Encode(SKEncodedImageFormat.Jpeg, quality: 100))
+        {
+            data.SaveTo(stream);
+        }
+
+        // SOI, then the JFIF APP0 segment: FF E0, length, "JFIF\0", version (2), units, X density (2), Y density (2).
+        Span<byte> jpeg = stream.GetBuffer().AsSpan(0, (int)stream.Length);
+        if (jpeg.Length < 18 || jpeg[2] != 0xFF || jpeg[3] != 0xE0 || !jpeg.Slice(6, 5).SequenceEqual("JFIF\0"u8))
+        {
+            // Without the density CUPS would print at 200 ppi, i.e. at the wrong size.
+            throw new InvalidOperationException("The encoded JPEG has no JFIF header to carry the print density.");
+        }
+
+        ushort density = (ushort)Math.Clamp(ppi, 1, ushort.MaxValue);
+        jpeg[13] = 1; // dots per inch
+        BinaryPrimitives.WriteUInt16BigEndian(jpeg.Slice(14), density);
+        BinaryPrimitives.WriteUInt16BigEndian(jpeg.Slice(16), density);
+
         stream.Position = 0;
         return stream;
     }
@@ -145,16 +166,5 @@ public static class PrintServiceHelper
 
         using var canvas = new SKCanvas(bitmap);
         canvas.DrawBitmap(bitmap, 0, 0, paint);
-    }
-
-    public static SKBitmap RotateBitmap90Cw(SKBitmap source)
-    {
-        var rotated = new SKBitmap(source.Height, source.Width, source.ColorType, source.AlphaType);
-        using var canvas = new SKCanvas(rotated);
-        canvas.Translate(rotated.Width, 0);
-        canvas.RotateDegrees(90);
-        canvas.DrawBitmap(source, 0, 0);
-        canvas.Flush();
-        return rotated;
     }
 }

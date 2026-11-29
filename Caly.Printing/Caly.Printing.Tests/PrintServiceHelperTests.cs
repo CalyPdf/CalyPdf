@@ -1,3 +1,4 @@
+using Caly.Core.Services.Interfaces;
 using Caly.Printing.Core;
 using SkiaSharp;
 
@@ -5,6 +6,24 @@ namespace Caly.Printing.Tests;
 
 public class PrintServiceHelperTests
 {
+    // Unix auto-orientation renders a landscape page at rotation 90, and it has always turned it
+    // clockwise: the page's top-left corner must land in the bitmap's top-right corner.
+    [Fact]
+    public async Task RenderPageToBitmapAsync_Rotation90_TurnsThePageClockwise()
+    {
+        // A4 portrait (595×842 pt), with its corner mark at 72–144 pt from the top-left.
+        await using var document = PrintTestDocument.Create("sample.pdf", true);
+
+        using var bitmap = await PrintServiceHelper.RenderPageToBitmapAsync(document,
+            new PrintPageInfo(1, Rotation: 90), CancellationToken.None, overridePpiScale: 0.5f);
+
+        Assert.NotNull(bitmap);
+        Assert.Equal(421, bitmap.Width);  // 842 pt × 0.5
+        Assert.Equal(297, bitmap.Height); // 595 pt × 0.5
+        Assert.Equal(SKColors.Black, bitmap.GetPixel(367, 54)); // the mark, now top right
+        Assert.Equal(SKColors.White, bitmap.GetPixel(54, 54));  // top left stays empty
+    }
+
     [Fact]
     public void ConvertToGrayscaleInPlace_PureRed_GivesBT601Luma()
     {
@@ -66,7 +85,7 @@ public class PrintServiceHelperTests
         using var bitmap = new SKBitmap(8, 8, SKColorType.Bgra8888, SKAlphaType.Premul);
         bitmap.Erase(SKColors.Red);
 
-        using var stream = PrintServiceHelper.EncodeJpeg(bitmap);
+        using var stream = PrintServiceHelper.EncodeJpeg(bitmap, ppi: 600);
 
         Assert.True(stream.CanSeek);
         Assert.Equal(0, stream.Position);
@@ -79,5 +98,25 @@ public class PrintServiceHelperTests
         // JPEG SOI marker.
         Assert.Equal(0xFF, bytes[0]);
         Assert.Equal(0xD8, bytes[1]);
+    }
+
+    // CUPS prints an unscaled JPEG at pixels ÷ JFIF density, so the density must survive encoding.
+    [Fact]
+    public void EncodeJpeg_WritesJfifDensityInDotsPerInch()
+    {
+        using var bitmap = new SKBitmap(8, 8, SKColorType.Bgra8888, SKAlphaType.Premul);
+        bitmap.Erase(SKColors.White);
+
+        using var stream = PrintServiceHelper.EncodeJpeg(bitmap, ppi: 600);
+        byte[] bytes = stream.ToArray();
+
+        Assert.Equal("JFIF\0"u8.ToArray(), bytes[6..11]);
+        Assert.Equal(1, bytes[13]);                 // units: dots per inch
+        Assert.Equal(600, (bytes[14] << 8) | bytes[15]);
+        Assert.Equal(600, (bytes[16] << 8) | bytes[17]);
+
+        // Skia still decodes it.
+        using var decoded = SKBitmap.Decode(bytes);
+        Assert.Equal(8, decoded.Width);
     }
 }

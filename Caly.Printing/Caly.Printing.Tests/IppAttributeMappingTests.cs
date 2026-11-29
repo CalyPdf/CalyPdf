@@ -160,4 +160,46 @@ public class IppAttributeMappingTests
 
         Assert.Equal(1, IppAttributeMapping.MapNumberUp(new PrintSettings(PagesPerSheet: 4), caps));
     }
+
+    // A4 media (210×297 mm) at 600 dpi, in printer dots.
+    private const int A4W = 4960, A4H = 7015;
+
+    [Theory]
+    [InlineData(595f, 842f, 0)]   // portrait page
+    [InlineData(842f, 595f, 0)]   // landscape page: fits the paper turned, not shrunk to its width
+    [InlineData(842f, 595f, 90)]  // landscape page turned upright
+    public void ComputeJpegRender_FitToPage_RendersAtPrinterDpi(float w, float h, int rotation)
+    {
+        var (scale, ppi) = IppAttributeMapping.ComputeJpegRender(w, h, rotation, 600, 600, A4W, A4H,
+            new PrintSettings(FitMode: PrintFitMode.FitToPage));
+
+        Assert.Equal(600f / 72f, scale, 0.01f);
+        Assert.Equal(600, ppi);
+    }
+
+    [Theory]
+    [InlineData(288f, 432f, 0)]   // a 4×6 in page, well inside the paper
+    [InlineData(595f, 420f, 90)]  // an A5 landscape page, turned upright by auto-orientation
+    public void ComputeJpegRender_ActualSize_DensityMatchesRender(float w, float h, int rotation)
+    {
+        var (scale, ppi) = IppAttributeMapping.ComputeJpegRender(w, h, rotation, 600, 600, A4W, A4H,
+            new PrintSettings(FitMode: PrintFitMode.ActualSize));
+
+        Assert.Equal(600f / 72f, scale, 0.001f);
+        Assert.Equal(600, ppi);
+    }
+
+    [Fact]
+    public void ComputeJpegRender_CustomScaleOverflow_CapsPixelsButKeepsPrintedSize()
+    {
+        var (scale, ppi) = IppAttributeMapping.ComputeJpegRender(595, 842, 0, 600, 600, A4W, A4H,
+            new PrintSettings(FitMode: PrintFitMode.CustomScale, CustomScalePercent: 400));
+
+        // No bigger than the page fitted to the paper...
+        Assert.True(595 * scale <= A4W + 1);
+
+        // ...yet CUPS, printing pixels ÷ density, still prints it at 400 %.
+        float printedInches = 595 * scale / ppi;
+        Assert.Equal(4 * 595 / 72f, printedInches, 0.1f);
+    }
 }

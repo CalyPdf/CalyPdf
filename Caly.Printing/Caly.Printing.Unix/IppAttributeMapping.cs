@@ -18,9 +18,12 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using Avalonia;
 using Caly.Core.Services.Interfaces;
+using Caly.Printing.Core;
 
 namespace Caly.Printing.Unix;
 
@@ -151,5 +154,41 @@ public static class IppAttributeMapping
     {
         return settings.ColorMode == PrintColorMode.Monochrome
                && !caps.SupportsMonochromeDirective;
+    }
+
+    /// <summary>
+    /// Returns the render scale (bitmap pixels per PDF point) that puts one bitmap pixel on one
+    /// printer dot (up to 600 dpi), and the JPEG density (pixels per inch) at which CUPS then prints the bitmap at
+    /// the size <paramref name="settings"/> asks for.
+    /// </summary>
+    /// <param name="rotation">The page's rotation as sent, in degrees, including Caly's auto-orientation turn.</param>
+    /// <param name="mediaW">Width of the printer's default media, in printer dots.</param>
+    /// <param name="mediaH">Height of the printer's default media, in printer dots.</param>
+    public static (float Scale, int Ppi) ComputeJpegRender(
+        float pdfPointsW,
+        float pdfPointsH,
+        int rotation,
+        int dpiX,
+        int dpiY,
+        int mediaW,
+        int mediaH,
+        PrintSettings settings)
+    {
+        // Turning the paper the page's way gives the larger fit, so the bitmap is never smaller
+        // than what CUPS draws. CUPS applies pages-per-sheet itself, so the cell is the whole sheet.
+        bool wide = rotation is 90 or 270 ? pdfPointsH > pdfPointsW : pdfPointsW > pdfPointsH;
+        int longEdge = Math.Max(mediaW, mediaH);
+        int shortEdge = Math.Min(mediaW, mediaH);
+        var cell = wide ? new PixelRect(0, 0, longEdge, shortEdge) : new PixelRect(0, 0, shortEdge, longEdge);
+
+        float scale = PrintLayout.ComputeRenderScale(cell, pdfPointsW, pdfPointsH, rotation, dpiX, dpiY,
+            settings.FitMode, settings.CustomScalePercent);
+
+        // CUPS gets print-scaling=none for custom scale, so the scale has to live in the density.
+        int percent = settings.FitMode == PrintFitMode.CustomScale
+            ? Math.Clamp(settings.CustomScalePercent, 10, 400)
+            : 100;
+        int ppi = (int)MathF.Round(scale * 72f * 100f / percent);
+        return (scale, ppi);
     }
 }

@@ -24,6 +24,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia;
 using Caly.Core.Services.Interfaces;
 using Caly.Printing.Core;
 using SkiaSharp;
@@ -330,35 +331,52 @@ public sealed class WindowsPrintService : IPrintService
 
                     int chunkSize = Math.Min(settings.PagesPerSheet, pages.Count - idx);
                     var renderedChunk = new List<(SKBitmap Bitmap, float PdfPointsW, float PdfPointsH)>(chunkSize);
+                    IReadOnlyList<PixelRect>? cells = null;
 
                     for (int j = 0; j < chunkSize; j++)
                     {
                         var pi = pages[idx + j];
                         var size = await documentService.GetPageSizeAsync(pi.PageNumber, token)
                             .ConfigureAwait(false);
-                        var bm = await PrintServiceHelper.RenderPageToBitmapAsync(documentService, pi, token)
+                        if (size is null)
+                        {
+                            continue;
+                        }
+
+                        float ppW = (float)size.Value.Width;
+                        float ppH = (float)size.Value.Height;
+
+                        if (cells is null)
+                        {
+                            // Auto-orientation: flip DEVMODE based on the FIRST page in the chunk. Done before
+                            // rendering because the sheet's orientation sets the size each page renders at.
+                            if (settings.Orientation == PrintOrientation.Auto && devMode is not null)
+                            {
+                                bool wantLandscape = PrintLayout.ShouldRotateForAutoOrientation(ppW, ppH);
+                                SetDevModeOrientation(devMode, wantLandscape ? DMORIENT_LANDSCAPE : DMORIENT_PORTRAIT);
+                                ResetDcWithDevMode(hdc, devMode);
+                                printerW = PInvoke.GetDeviceCaps(hdc, GET_DEVICE_CAPS_INDEX.HORZRES);
+                                printerH = PInvoke.GetDeviceCaps(hdc, GET_DEVICE_CAPS_INDEX.VERTRES);
+                            }
+
+                            cells = PrintLayout.ComputeCells(printerW, printerH, settings.PagesPerSheet);
+                        }
+
+                        // Render at the printer's resolution, at the size the page is drawn in its cell.
+                        float scale = PrintLayout.ComputeRenderScale(cells[renderedChunk.Count], ppW, ppH,
+                            pi.Rotation, dpiX, dpiY, settings.FitMode, settings.CustomScalePercent);
+                        var bm = await PrintServiceHelper.RenderPageToBitmapAsync(documentService, pi, token, scale)
                             .ConfigureAwait(false);
 
-                        if (bm is not null && size is not null)
+                        if (bm is not null)
                         {
                             if (settings.ColorMode == PrintColorMode.Monochrome && !colorDirectiveAccepted)
                             {
                                 PrintServiceHelper.ConvertToGrayscaleInPlace(bm);
                             }
 
-                            renderedChunk.Add((bm, (float)size.Value.Width, (float)size.Value.Height));
+                            renderedChunk.Add((bm, ppW, ppH));
                         }
-                    }
-
-                    // Auto-orientation: flip DEVMODE based on the FIRST page in the chunk.
-                    if (settings.Orientation == PrintOrientation.Auto && devMode is not null && renderedChunk.Count > 0)
-                    {
-                        bool wantLandscape = PrintLayout.ShouldRotateForAutoOrientation(
-                            renderedChunk[0].PdfPointsW, renderedChunk[0].PdfPointsH);
-                        SetDevModeOrientation(devMode, wantLandscape ? DMORIENT_LANDSCAPE : DMORIENT_PORTRAIT);
-                        ResetDcWithDevMode(hdc, devMode);
-                        printerW = PInvoke.GetDeviceCaps(hdc, GET_DEVICE_CAPS_INDEX.HORZRES);
-                        printerH = PInvoke.GetDeviceCaps(hdc, GET_DEVICE_CAPS_INDEX.VERTRES);
                     }
 
                     if (PInvoke.StartPage(hdc) <= 0)
