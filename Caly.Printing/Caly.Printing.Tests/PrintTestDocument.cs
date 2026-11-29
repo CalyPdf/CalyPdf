@@ -16,7 +16,8 @@ namespace Caly.Printing.Tests;
 /// <summary>
 /// The document the spooler tests print: a real A4 PDF built in memory, one framed page per
 /// requested orientation, exposing only what the print services use (file name, page sizes,
-/// page pictures).
+/// page pictures). Each page has a filled square in its top-left corner, so a test can tell
+/// which way a page was turned.
 /// <para>
 /// It is a real PDF rather than a hand-written fake because <see cref="PdfPageSize"/> can only
 /// be produced by PdfPig's <see cref="PageSizeFactory"/>.
@@ -42,6 +43,7 @@ internal sealed class PrintTestDocument : IPdfDocumentService
             PdfPageBuilder page = builder.AddPage(PageSize.A4, portrait);
             page.SetStrokeColor(0, 0, 0);
             page.DrawRectangle(new PdfPoint(36, 36), page.PageSize.Width - 72, page.PageSize.Height - 72, 4);
+            page.DrawRectangle(new PdfPoint(72, page.PageSize.Height - 144), 72, 72, fill: true);
         }
 
         var document = PdfDocument.Open(builder.Build(), new ParsingOptions

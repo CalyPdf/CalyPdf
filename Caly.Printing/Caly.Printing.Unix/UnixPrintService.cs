@@ -164,6 +164,14 @@ public sealed class UnixPrintService : IPrintService, IDisposable
     {
         Debug.ThrowOnUiThread();
 
+        return MapCapabilities(await GetPrinterAttributesAsync(printer, token).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// Sends Get-Printer-Attributes. Returns <see langword="null"/> if the request fails.
+    /// </summary>
+    private async Task<PrinterDescriptionAttributes?> GetPrinterAttributesAsync(PrinterInfo printer, CancellationToken token)
+    {
         var ippUri = printer.IppUri ?? BuildCupsUri(printer.Name);
 
         try
@@ -178,12 +186,24 @@ public sealed class UnixPrintService : IPrintService, IDisposable
             };
 
             var response = await _ippClient.GetPrinterAttributesAsync(request, token).ConfigureAwait(false);
-            var attrs = response.PrinterAttributes;
-            if (attrs is null)
-            {
-                return ConservativeDefaults();
-            }
+            return response.PrinterAttributes;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"UnixPrintService: Get-Printer-Attributes failed: {ex.Message}");
+            return null;
+        }
+    }
 
+    private static PrinterCapabilities MapCapabilities(PrinterDescriptionAttributes? attrs)
+    {
+        if (attrs is null)
+        {
+            return ConservativeDefaults();
+        }
+
+        try
+        {
             // Response attributes are IppValue<T>? (SharpIppNext 5): null when the printer omitted
             // the attribute, IsValue == false when it sent the out-of-band no-value. Both mean
             // "unknown" here, and IppValue<T>.GetValueOrDefault() collapses no-value to default.
@@ -230,9 +250,40 @@ public sealed class UnixPrintService : IPrintService, IDisposable
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"UnixPrintService: Get-Printer-Attributes failed: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"UnixPrintService: reading printer attributes failed: {ex.Message}");
             return ConservativeDefaults();
         }
+    }
+
+    /// <summary>
+    /// The printer's <c>printer-resolution-default</c> in dots per inch, or 200 (what CUPS assumes for
+    /// an image without a density, so the old behaviour) when the printer does not report one.
+    /// </summary>
+    private static (int X, int Y) GetResolutionDpi(PrinterDescriptionAttributes? attrs)
+    {
+        if (attrs?.PrinterResolutionDefault?.GetValueOrDefault() is { Width: > 0, Height: > 0 } r)
+        {
+            return r.Units == ResolutionUnit.DotsPerCm
+                ? ((int)MathF.Round(r.Width * 2.54f), (int)MathF.Round(r.Height * 2.54f))
+                : (r.Width, r.Height);
+        }
+
+        return (200, 200);
+    }
+
+    private const int HundredthsOfMmPerInch = 2540;
+
+    /// <summary>
+    /// The size of the printer's default media (<c>media-col-default</c>) in hundredths of a millimetre.
+    /// </summary>
+    private static (int W, int H) GetMediaSize(PrinterDescriptionAttributes? attrs)
+    {
+        var size = attrs?.MediaColDefault?.GetValueOrDefault()?.MediaSize?.GetValueOrDefault();
+        int w = size?.XDimension?.GetValueOrDefault().Upper ?? 0;
+        int h = size?.YDimension?.GetValueOrDefault().Upper ?? 0;
+
+        // shortcut: A4 when media-col-default is missing; parse media-default's PWG name if a printer needs it.
+        return w > 0 && h > 0 ? (w, h) : (21000, 29700);
     }
 
     private static PrinterCapabilities ConservativeDefaults() => new(
@@ -276,15 +327,14 @@ public sealed class UnixPrintService : IPrintService, IDisposable
         IProgress<int>? progress,
         CancellationToken token)
     {
-        // Default 200 DPI render; CustomScale renders at the requested scale so CUPS doesn't
-        // re-scale the bitmap.
-        const float baseDpi = 200f;
-        float baseScale = baseDpi / 72f;
-        float printScale = settings.FitMode == PrintFitMode.CustomScale
-            ? baseScale * Math.Clamp(settings.CustomScalePercent, 10, 400) / 100f
-            : baseScale;
+        var attrs = await GetPrinterAttributesAsync(printer, token).ConfigureAwait(false);
+        var caps = MapCapabilities(attrs);
 
-        var caps = await GetPrinterCapabilitiesAsync(printer, token).ConfigureAwait(false);
+        // Pages render at the printer's resolution; the media size bounds them (see ComputeJpegRender).
+        var (dpiX, dpiY) = GetResolutionDpi(attrs);
+        var (mediaW, mediaH) = GetMediaSize(attrs);
+        int mediaDotsW = (int)(mediaW * (long)dpiX / HundredthsOfMmPerInch);
+        int mediaDotsH = (int)(mediaH * (long)dpiY / HundredthsOfMmPerInch);
 
         string docName = documentService.FileName ?? "Document";
         string userName = Environment.UserName;
@@ -324,8 +374,24 @@ public sealed class UnixPrintService : IPrintService, IDisposable
             {
                 token.ThrowIfCancellationRequested();
 
+                var size = await documentService.GetPageSizeAsync(pages[i].PageNumber, token).ConfigureAwait(false);
+                if (size is null)
+                {
+                    continue;
+                }
+
+                float ppW = (float)size.Value.Width;
+                float ppH = (float)size.Value.Height;
+
+                // Auto-orientation: render a page that is wider than tall turned by 90°.
+                bool autoRotate = settings.Orientation == PrintOrientation.Auto
+                                  && PrintLayout.ShouldRotateForAutoOrientation(ppW, ppH);
+                var page = pages[i] with { Rotation = (pages[i].Rotation + (autoRotate ? 90 : 0)) % 360 };
+                var (scale, ppi) = IppAttributeMapping.ComputeJpegRender(ppW, ppH, page.Rotation,
+                    dpiX, dpiY, mediaDotsW, mediaDotsH, settings);
+
                 // Render one page, encode it, then dispose — only one bitmap in memory at a time.
-                var bitmap = await PrintServiceHelper.RenderPageToBitmapAsync(documentService, pages[i], token, printScale)
+                var bitmap = await PrintServiceHelper.RenderPageToBitmapAsync(documentService, page, token, scale)
                     .ConfigureAwait(false);
 
                 try
@@ -333,19 +399,6 @@ public sealed class UnixPrintService : IPrintService, IDisposable
                     if (bitmap is null)
                     {
                         continue;
-                    }
-
-                    // Auto-orientation: rotate the bitmap if the page is wider than tall.
-                    if (settings.Orientation == PrintOrientation.Auto)
-                    {
-                        var size = await documentService.GetPageSizeAsync(pages[i].PageNumber, token).ConfigureAwait(false);
-                        if (size is not null && PrintLayout.ShouldRotateForAutoOrientation((float)size.Value.Width, (float)size.Value.Height))
-                        {
-                            // Replace bitmap with a 90°-rotated copy.
-                            var rotated = PrintServiceHelper.RotateBitmap90Cw(bitmap);
-                            bitmap.Dispose();
-                            bitmap = rotated;
-                        }
                     }
 
                     // Grayscale fallback when caps say no.
@@ -356,7 +409,7 @@ public sealed class UnixPrintService : IPrintService, IDisposable
 
                     bool isLast = i == pages.Count - 1;
 
-                    using var jpegStream = PrintServiceHelper.EncodeJpeg(bitmap);
+                    using var jpegStream = PrintServiceHelper.EncodeJpeg(bitmap, ppi);
 
                     var sendRequest = new SendDocumentRequest
                     {

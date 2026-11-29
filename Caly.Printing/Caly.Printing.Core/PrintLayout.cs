@@ -158,6 +158,40 @@ public static class PrintLayout
         return new PixelRect(x, y, targetW, targetH);
     }
 
+    /// <summary>
+    /// Returns the render scale (bitmap pixels per PDF point) that gives one bitmap pixel per
+    /// printer dot, up to 600 dpi, in the rectangle <see cref="ComputeDestRect"/> will draw the page into.
+    /// </summary>
+    /// <param name="rotation">The page's print rotation in degrees (0, 90, 180 or 270).</param>
+    public static float ComputeRenderScale(
+        PixelRect cell,
+        float pdfPointsW,
+        float pdfPointsH,
+        int rotation,
+        int dpiX,
+        int dpiY,
+        PrintFitMode fitMode,
+        int customScalePercent)
+    {
+        // The page as it will be drawn, after rotation.
+        bool swap = rotation is 90 or 270;
+        float w = swap ? pdfPointsH : pdfPointsW;
+        float h = swap ? pdfPointsW : pdfPointsH;
+
+        var dest = ComputeDestRect(cell, (int)(w * dpiX / 72f), (int)(h * dpiY / 72f),
+            w, h, dpiX, dpiY, fitMode, customScalePercent);
+        float destScale = Math.Max(dest.Width / w, dest.Height / h);
+
+        // shortcut: a page larger than its cell (actual size or custom scale overflowing the paper) renders
+        // at fit-to-cell resolution and is stretched, which keeps a 400 % or poster page from allocating
+        // gigabytes; render only the part of the page that lands on paper if that softness matters.
+        float cellScale = Math.Min(cell.Width / w, cell.Height / h);
+
+        // shortcut: at most 600 pixels per printed inch, stretched on finer printers (a 1200 dpi A4 page would
+        // be a 557 MB bitmap); render in bands if a printer needs its full resolution.
+        return Math.Min(destScale, cellScale) * Math.Min(1f, 600f / Math.Max(dpiX, dpiY));
+    }
+
     private static (int W, int H) FitPreservingAspect(int boxW, int boxH, int srcW, int srcH)
     {
         if (srcW <= 0 || srcH <= 0)
