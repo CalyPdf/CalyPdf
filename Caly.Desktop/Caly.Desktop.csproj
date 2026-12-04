@@ -138,7 +138,7 @@
 	</Target>
 
 	<ItemGroup>
-		<PackageReference Include="Avalonia.Desktop" Version="12.2.0" />
+		<PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
 		<PackageReference Condition="'$(Configuration)'=='Debug'" Include="AvaloniaUI.DiagnosticsSupport" Version="2.2.3" />
 	</ItemGroup>
 
