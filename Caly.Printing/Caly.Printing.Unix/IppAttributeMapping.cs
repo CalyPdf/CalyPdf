@@ -157,6 +157,16 @@ public static class IppAttributeMapping
     }
 
     /// <summary>
+    /// Cuts <paramref name="name"/> to the 255 UTF-8 octets RFC 8011 allows a <c>name</c> attribute
+    /// such as <c>job-name</c>, never splitting a character. SharpIppNext rejects a longer value.
+    /// </summary>
+    public static string TruncateName(string name)
+    {
+        System.Text.Unicode.Utf8.FromUtf16(name, stackalloc byte[255], out int charsRead, out _);
+        return name[..charsRead];
+    }
+
+    /// <summary>
     /// Returns the render scale (bitmap pixels per PDF point) that puts one bitmap pixel on one
     /// printer dot (up to 600 dpi), and the JPEG density (pixels per inch) at which CUPS then prints the bitmap at
     /// the size <paramref name="settings"/> asks for.

@@ -202,4 +202,21 @@ public class IppAttributeMappingTests
         float printedInches = 595 * scale / ppi;
         Assert.Equal(4 * 595 / 72f, printedInches, 0.1f);
     }
+
+    [Theory]
+    [InlineData("report.pdf", 1, 10)]   // fits: unchanged
+    [InlineData("a", 300, 255)]         // 1-byte chars
+    [InlineData("é", 200, 127)]         // 2-byte chars: 254 bytes, the 128th would make 256
+    [InlineData("😀", 100, 126)]        // surrogate pairs (4 bytes): 63 whole emoji, never half of one
+    public void TruncateName_FitsIn255Utf8Octets(string unit, int repeat, int expectedLength)
+    {
+        string name = string.Concat(Enumerable.Repeat(unit, repeat));
+
+        string result = IppAttributeMapping.TruncateName(name);
+
+        Assert.Equal(expectedLength, result.Length);
+        Assert.StartsWith(result, name, StringComparison.Ordinal);
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(result) <= 255);
+        Assert.False(char.IsHighSurrogate(result[^1]));
+    }
 }

@@ -336,7 +336,7 @@ public sealed class UnixPrintService : IPrintService, IDisposable
         int mediaDotsW = (int)(mediaW * (long)dpiX / HundredthsOfMmPerInch);
         int mediaDotsH = (int)(mediaH * (long)dpiY / HundredthsOfMmPerInch);
 
-        string docName = documentService.FileName ?? "Document";
+        string docName = IppAttributeMapping.TruncateName(documentService.FileName ?? "Document");
         string userName = Environment.UserName;
         int? jobId = null;
         bool jobClosed = false;
