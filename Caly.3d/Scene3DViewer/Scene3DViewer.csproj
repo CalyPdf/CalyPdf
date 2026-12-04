@@ -25,9 +25,9 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Avalonia" Version="12.2.0" />
-		<PackageReference Include="Avalonia.Desktop" Version="12.2.0" />
-		<PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.0" />
+		<PackageReference Include="Avalonia" Version="12.2.1" />
+		<PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+		<PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
 		<PackageReference Include="SkiaSharp" Version="3.119.4" />
 	</ItemGroup>
 
