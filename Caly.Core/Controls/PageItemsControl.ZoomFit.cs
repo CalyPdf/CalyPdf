@@ -39,10 +39,11 @@ namespace Caly.Core.Controls;
  * (ZoomPanController, or the view model's commands) leaves a fit mode.
  *
  * Requests are coalesced into one fit, run from LayoutUpdated: after the layout pass, so the zoom
- * never changes inside measure or arrange, and before the frame is rendered, because Avalonia lays
- * out again before rendering when a LayoutUpdated handler invalidates the layout. The frame that
- * shows a resize or new pages therefore shows them fitted. A job at Loaded priority would run after
- * the render: that frame would show the old zoom (and, on a shrinking window, the horizontal bar).
+ * never changes inside measure or arrange, and before the frame is rendered. The fit lays its change
+ * out itself (see RunFit), as a window resize on Windows is painted without the pass the render loop
+ * would run. The frame that shows a resize or new pages therefore shows them fitted. A job at Loaded
+ * priority would run after the render: that frame would show the old zoom (and, on a shrinking
+ * window, the horizontal bar).
  */
 public sealed partial class PageItemsControl
 {
@@ -318,6 +319,11 @@ public sealed partial class PageItemsControl
         if (isExplicit || zoomChanges)
         {
             PositionAfterFit(pageNumber, page, LayoutTransform.LayoutTransform?.Value.M11 ?? zoom);
+
+            // The new offset is only arranged by a later pass, which the render loop runs before it
+            // commits. A window resize on Windows is laid out from WM_SIZE and painted straight after,
+            // without that pass: the frame showed the new zoom at the old offset (the pages jumped).
+            UpdateLayout();
         }
     }
 

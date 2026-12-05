@@ -180,6 +180,34 @@ public class PageItemsControlZoomFitMaintenanceTests
         Assert.Equal(0, control.Scroll.Offset.Y, 1.0);
     }
 
+    /// <summary>
+    /// Found on screen: in fit width, resizing the window made the pages in view jump at each step;
+    /// resizing the side pane did not. On Windows, the window lays a resize out from WM_SIZE
+    /// (TopLevel.HandleResized runs the layout pass itself), and the paint Windows asks for next
+    /// commits the tree as it is, without running queued layout (MediaContext.ImmediateRenderRequested).
+    /// The pass the fit's zoom queued had not run: the frame showed the new zoom at the old scroll
+    /// offset, further off the deeper in the document. The side pane resizes from the render loop,
+    /// which runs that pass before it commits.
+    /// </summary>
+    [AvaloniaFact]
+    public void ResizeLaidOutSynchronously_KeepsTheTopInPlace()
+    {
+        var (control, _) = ShowFitHost(Pages(20, 100, 100));
+        control.ZoomMode = ZoomMode.FitWidth;
+        RunLayout();
+        var scroll = control.Scroll!;
+        scroll.Offset = new Vector(0, 3000); // 80 px into page 9, at 365%
+        RunLayout();
+        double topInPage = scroll.TranslatePoint(default, Page(control, 9))!.Value.Y;
+
+        control.Width = 300; // The viewer shrinks, as in a window resize step
+        control.UpdateLayout(); // HandleResized's pass: nothing else runs before Windows paints
+
+        // (300 - 14 - 2 × 10 - 1) / 100
+        Assert.Equal(2.65, control.ZoomLevel, 6);
+        Assert.Equal(topInPage, scroll.TranslatePoint(default, Page(control, 9))!.Value.Y, 0.5);
+    }
+
     [AvaloniaFact]
     public void Manual_ResizeKeepsTheZoom()
     {
